@@ -190,6 +190,16 @@ func (d *nodeService) NodePublishVolume(ctx context.Context, req *csi.NodePublis
 
 	ctxWithLog := util.WithLog(ctx, log)
 	secrets := req.Secrets
+	if len(secrets) == 0 {
+		if encoded := volCtx[InlineSecretVolumeContextKey]; encoded != "" {
+			if s, err := DecodeInlineSecrets(encoded); err != nil {
+				log.Error(err, "failed to decode inline credentials from volume context")
+			} else {
+				secrets = s
+				log.Info("using inline credentials from volume context")
+			}
+		}
+	}
 	req.Secrets = nil
 	log.V(1).Info("called with args", "args", req, "secrets", util.StripSecret(secrets))
 

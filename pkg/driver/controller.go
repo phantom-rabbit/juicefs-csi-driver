@@ -117,6 +117,22 @@ func (d *controllerService) CreateVolume(ctx context.Context, req *csi.CreateVol
 	volumeId := req.Name
 	subPath := req.Name
 	secrets := req.Secrets
+	inlineSecrets := false
+	if len(secrets) == 0 {
+		if s := InlineSecretsFromParameters(req.Parameters); len(s) > 0 {
+			secrets = s
+			inlineSecrets = true
+			log.Info("using inline credentials from StorageClass parameters", "keys", reflect.ValueOf(secrets).MapKeys())
+		}
+	}
+	if tpl := req.Parameters[SubPathTemplateParameter]; strings.TrimSpace(tpl) != "" {
+		resolved, err := ResolveSubPathTemplate(req.Name, tpl)
+		if err != nil {
+			return nil, status.Errorf(codes.InvalidArgument, "invalid %s: %v", SubPathTemplateParameter, err)
+		}
+		subPath = resolved
+		log.Info("resolved volume sub path", "volumeId", volumeId, "subPath", subPath)
+	}
 	log.Info("Secrets contains keys", "secretKeys", reflect.ValueOf(secrets).MapKeys())
 
 	// Check if restoring from snapshot
@@ -144,10 +160,22 @@ func (d *controllerService) CreateVolume(ctx context.Context, req *csi.CreateVol
 	// set volume context
 	volCtx := make(map[string]string)
 	for k, v := range req.Parameters {
+		if inlineSecrets {
+			if _, credential := inlineCredentialKeys[strings.ToLower(k)]; credential {
+				continue
+			}
+		}
 		if strings.HasPrefix(v, "$") {
 			log.Info("volume parameters uses template pattern, please enable provisioner in CSI Controller, not works in default mode.", "volumeId", volumeId, "parameters", k)
 		}
 		volCtx[k] = v
+	}
+	if inlineSecrets {
+		if encoded, err := EncodeInlineSecrets(secrets); err != nil {
+			log.Error(err, "failed to encode inline credentials", "volumeId", volumeId)
+		} else {
+			volCtx[InlineSecretVolumeContextKey] = encoded
+		}
 	}
 	// return error if set readonly in dynamic provisioner
 	for _, vc := range req.VolumeCapabilities {
